@@ -4,14 +4,36 @@
   become: true
   gather_facts: true
 
-  pre_tasks:
-    - name: Convert survey inputs to role variables (AAP 2.7)
-      ansible.builtin.set_fact:
-        rhel_stig_with_rollback_stig_rules_to_apply: >-
-          {{ stig_rules_input.split(',') | map('trim') | reject('equalto', '') | list }}
-      when:
-        - stig_rules_input is defined
-        - stig_rules_input | string | trim | length > 0
+  tasks:
+    - name: Execute RHEL STIG hardening with ServiceNow failure reporting
+      block:
+        - name: Convert survey inputs to role variables (AAP 2.7)
+          ansible.builtin.set_fact:
+            rhel_stig_with_rollback_stig_rules_to_apply: >-
+              {{ stig_rules_input.replace('\n', ',').split(',') | map('trim') | reject('equalto', '') | list }}
+          when:
+            - stig_rules_input is defined
+            - stig_rules_input | string | trim | length > 0
 
-  roles:
-    - rhel_stig_with_rollback
+        - name: Apply RHEL DISA STIG hardening role
+          ansible.builtin.include_role:
+            name: rhel_stig_with_rollback
+
+      rescue:
+        - name: Publish failure details to ServiceNow workflow artifacts
+          when: (ansible_snow_ticket_number | default('') | trim | length) > 0
+          ansible.builtin.set_stats:
+            data:
+              ansible_snow_work_notes: >-
+                AAP RHEL DISA STIG Playbook Failed on host '{{ inventory_hostname }}'.
+                Failed Task: {{ ansible_failed_task.name | default('Unknown task') }}
+                Error: {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('Check AAP job output for details.')) }}
+              ansible_snow_close_notes: >-
+                Canceled due to RHEL STIG automation failure on {{ inventory_hostname }}
+                at task '{{ ansible_failed_task.name | default('Unknown task') }}'.
+
+        - name: Re-fail play so AAP triggers the On Failure workflow branch
+          ansible.builtin.fail:
+            msg: >-
+              RHEL STIG playbook failed on {{ inventory_hostname }} at '{{ ansible_failed_task.name | default('Unknown task') }}':
+              {{ ansible_failed_result.msg | default('See job log') }}
