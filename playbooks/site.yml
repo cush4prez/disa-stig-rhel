@@ -1,59 +1,82 @@
 ---
-- name: Apply RHEL DISA STIG Hardening with Rollback Protection
+# RHEL STIG with Rollback Playbook
+- name: "{{ playbook_display_name | default(awx_job_template_name | default('Automated Playbook Execution')) }}"
   hosts: all
-  become: true
   gather_facts: false
 
+  vars:
+    _effective_playbook_name: >-
+      {{
+        playbook_display_name
+        | default(awx_job_template_name
+        | default(tower_job_template_name
+        | default(ansible_play_name)))
+      }}
+    _is_windows_target: "{{ (ansible_connection | default('ssh') | lower) in ['winrm', 'psrp'] }}"
+    _target_port: "{{ ansible_port | default(5986 if _is_windows_target else 22) }}"
+
   tasks:
-    - name: Execute RHEL STIG hardening with ServiceNow failure reporting
+    - name: Execute role workload with ServiceNow failure reporting
       block:
-        - name: Verify RHEL target is reachable over SSH
+        - name: Ensure target_role_name is specified
+          ansible.builtin.assert:
+            that:
+              - (target_role_name | default('') | trim | length) > 0
+            fail_msg: "Set 'target_role_name' in Job Template Extra Variables (e.g., rhel_stig_with_rollback, windows_stig_with_rollback, or any custom role)."
+
+        - name: Verify target host is reachable
           ansible.builtin.wait_for:
             host: "{{ ansible_host | default(inventory_hostname) }}"
-            port: "{{ ansible_port | default(22) }}"
+            port: "{{ _target_port }}"
             timeout: 15
             state: started
           delegate_to: localhost
           become: false
 
-        - name: Gather facts from RHEL target
+        - name: Gather facts from target host
           ansible.builtin.setup:
-          register: _rhel_setup
+          become: "{{ false if _is_windows_target else true }}"
+          register: _target_setup
           ignore_unreachable: true
 
         - name: Fail if target became unreachable during fact gathering
           ansible.builtin.fail:
-            msg: "{{ _rhel_setup.msg | default('Host unreachable during SSH fact gathering') }}"
-          when: _rhel_setup.unreachable | default(false)
+            msg: "{{ _target_setup.msg | default('Host unreachable during fact gathering') }}"
+          when: _target_setup.unreachable | default(false)
 
-        - name: Convert survey inputs to role variables (AAP 2.7)
+        - name: Map optional STIG survey input dynamically to target role variable
           ansible.builtin.set_fact:
-            rhel_stig_with_rollback_stig_rules_to_apply: >-
+            "{{ target_role_name | trim }}_stig_rules_to_apply": >-
               {{ stig_rules_input.replace('\n', ',').split(',') | map('trim') | reject('equalto', '') | list }}
           when:
             - stig_rules_input is defined
             - stig_rules_input | string | trim | length > 0
 
-        - name: Apply RHEL DISA STIG hardening role
+        - name: Execute target role
           ansible.builtin.include_role:
-            name: rhel_stig_with_rollback
+            name: "{{ target_role_name | trim }}"
+          become: "{{ false if _is_windows_target else true }}"
 
       rescue:
-        - name: Publish failure details to ServiceNow workflow artifacts
+        - name: Update and cancel ServiceNow incident with exact failure details
           when: (ansible_snow_ticket_number | default('') | trim | length) > 0
-          ansible.builtin.set_stats:
-            per_host: false
-            data:
-              ansible_snow_work_notes: >-
-                AAP RHEL DISA STIG Playbook Failed on host '{{ inventory_hostname }}'.
+          servicenow.itsm.incident:
+            number: "{{ ansible_snow_ticket_number | trim }}"
+            state: canceled
+            close_code: "{{ ansible_snow_close_code | default('Closed/Resolved by Caller') }}"
+            close_notes: >-
+              Canceled due to {{ _effective_playbook_name }} failure on {{ inventory_hostname }}
+              at task '{{ ansible_failed_task.name | default('Unknown task') }}'.
+            other:
+              work_notes: >-
+                AAP Job '{{ _effective_playbook_name }}' failed on host '{{ inventory_hostname }}'.
                 Failed Task: {{ ansible_failed_task.name | default('Unknown task') }}
                 Error: {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('Check AAP job output for details.')) }}
-              ansible_snow_close_notes: >-
-                Canceled due to RHEL STIG automation failure on {{ inventory_hostname }}
-                at task '{{ ansible_failed_task.name | default('Unknown task') }}'.
+          delegate_to: localhost
+          become: false
 
-        - name: Re-fail play so AAP triggers the On Failure workflow branch
+        - name: Re-fail play so AAP marks the job Failed
           ansible.builtin.fail:
             msg: >-
-              RHEL STIG playbook failed on {{ inventory_hostname }} at '{{ ansible_failed_task.name | default('Unknown task') }}':
+              {{ _effective_playbook_name }} failed on {{ inventory_hostname }} at '{{ ansible_failed_task.name | default('Unknown task') }}':
               {{ ansible_failed_result.msg | default('See job log') }}
