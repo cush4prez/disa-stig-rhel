@@ -58,25 +58,11 @@
           become: "{{ false if _is_windows_target else true }}"
 
       rescue:
-        - name: Update and cancel ServiceNow incident with exact failure details
-          when: (ansible_snow_ticket_number | default('') | trim | length) > 0
-          servicenow.itsm.incident:
-            number: "{{ ansible_snow_ticket_number | trim }}"
-            state: canceled
-            close_code: "{{ ansible_snow_close_code | default('Closed/Resolved by Caller') }}"
-            close_notes: >-
-              Canceled due to {{ _effective_playbook_name }} failure on {{ inventory_hostname }}
-              at task '{{ ansible_failed_task.name | default('Unknown task') }}'.
-            other:
-              work_notes: >-
-                AAP Job '{{ _effective_playbook_name }}' failed on host '{{ inventory_hostname }}'.
-                Failed Task: {{ ansible_failed_task.name | default('Unknown task') }}
-                Error: {{ ansible_failed_result.msg | default(ansible_failed_result.stderr | default('Check AAP job output for details.')) }}
-          delegate_to: localhost
-          become: false
+        - name: Report failure details to ServiceNow
+          ansible.builtin.include_role:
+            name: ansible_snow
+            tasks_from: snow_fail_ticket.yml
 
         - name: Re-fail play so AAP marks the job Failed
           ansible.builtin.fail:
-            msg: >-
-              {{ _effective_playbook_name }} failed on {{ inventory_hostname }} at '{{ ansible_failed_task.name | default('Unknown task') }}':
-              {{ ansible_failed_result.msg | default('See job log') }}
+            msg: "{{ ansible_failed_task.name | default('Task') }} failed: {{ ansible_failed_result.msg | default('See job log') }}"
