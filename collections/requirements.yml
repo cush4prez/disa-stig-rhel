@@ -1,0 +1,6 @@
+---
+collections:
+  - name: servicenow.itsm
+  - name: ansible.posix
+  - name: community.general
+  

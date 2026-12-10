@@ -1,28 +1,21 @@
 ---
-# RHEL STIG with Rollback Playbook
-- name: "{{ playbook_display_name | default(awx_job_template_name | default('Automated Playbook Execution')) }}"
+# RHEL DISA STIG with Rollback & ServiceNow Integration Playbook
+- name: "{{ playbook_display_name | default(awx_job_template_name | default('RHEL DISA STIG Hardening')) }}"
   hosts: all
   gather_facts: false
 
   vars:
-    _effective_playbook_name: >-
-      {{
-        playbook_display_name
-        | default(awx_job_template_name
-        | default(tower_job_template_name
-        | default(ansible_play_name)))
-      }}
     _is_windows_target: "{{ (ansible_connection | default('ssh') | lower) in ['winrm', 'psrp'] }}"
     _target_port: "{{ ansible_port | default(5986 if _is_windows_target else 22) }}"
 
   tasks:
-    - name: Execute role workload with ServiceNow failure reporting
+    - name: Execute RHEL DISA STIG workload with ServiceNow failure reporting
       block:
         - name: Ensure target_role_name is specified
           ansible.builtin.assert:
             that:
               - (target_role_name | default('') | trim | length) > 0
-            fail_msg: "Set 'target_role_name' in Job Template Extra Variables (e.g., rhel_stig_with_rollback, windows_stig_with_rollback, or any custom role)."
+            fail_msg: "Set 'target_role_name' in Job Template Extra Variables (e.g., rhel_stig_with_rollback)."
 
         - name: Verify target host is reachable
           ansible.builtin.wait_for:
@@ -52,17 +45,19 @@
             - stig_rules_input is defined
             - stig_rules_input | string | trim | length > 0
 
-        - name: Execute target role
+        - name: Execute target RHEL DISA STIG role
           ansible.builtin.include_role:
             name: "{{ target_role_name | trim }}"
           become: "{{ false if _is_windows_target else true }}"
 
       rescue:
-        - name: Report failure details to ServiceNow
+        - name: Report RHEL STIG failure details to ServiceNow
           ansible.builtin.include_role:
             name: ansible_snow
             tasks_from: snow_fail_ticket.yml
 
         - name: Re-fail play so AAP marks the job Failed
           ansible.builtin.fail:
-            msg: "{{ ansible_failed_task.name | default('Task') }} failed: {{ ansible_failed_result.msg | default('See job log') }}"
+            msg: >-
+              {{ ansible_failed_task.name | default('Task') }} failed on {{ inventory_hostname }}:
+              {{ ansible_failed_result.msg | default('See job log') }}

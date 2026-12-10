@@ -1,6 +1,6 @@
 ---
 roles:
   - name: ansible_snow
-    src: https://github.com/cush4prez/disa-stig-rhel.git
+    src: https://github.com/cush4prez/ansible_snow.git
     scm: git
     version: main
