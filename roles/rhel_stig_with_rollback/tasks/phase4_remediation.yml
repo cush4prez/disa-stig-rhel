@@ -16,7 +16,10 @@
             []
           {%- endif -%}
         _normalized_exclude_list: >-
-          {%- set raw_excl = stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([])) -%}
+          {%- set raw_excl = exclude_rules
+              | default(stig_rules_exclude_input
+              | default(rhel_stig_with_rollback_stig_rules_to_exclude
+              | default([]))) -%}
           {%- if raw_excl is string -%}
             {{ raw_excl.replace('\n', ',').split(',') | map('trim') | reject('equalto', '') | list }}
           {%- elif raw_excl is iterable -%}
