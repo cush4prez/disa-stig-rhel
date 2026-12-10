@@ -115,10 +115,13 @@
 - name: Identify failed critical services
   ansible.builtin.set_fact:
     rhel_stig_with_rollback_failed_critical_services: >-
-      {{ rhel_stig_with_rollback_critical_services_status.results
-         | rejectattr('status.ActiveState', 'equalto', 'active')
-         | map(attribute='item')
-         | list }}
+      {%- set failed = [] -%}
+      {%- for res in rhel_stig_with_rollback_critical_services_status.results | default([]) -%}
+        {%- if (res.status | default({})).ActiveState | default('inactive') != 'active' -%}
+          {%- set _ = failed.append(res.item) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ failed }}
 
 - name: Mark system inoperable if critical services down
   ansible.builtin.set_fact:

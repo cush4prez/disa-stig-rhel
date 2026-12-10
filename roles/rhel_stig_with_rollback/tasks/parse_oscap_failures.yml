@@ -63,36 +63,25 @@
   ansible.builtin.set_fact:
     rhel_stig_with_rollback_oscap_rule_metadata: >-
       {%- set metadata = {} -%}
-      {%- for rule in rhel_stig_with_rollback_oscap_rules_xml.matches | default([]) -%}
-        {%- set rule_id = rule.id -%}
+      {%- set rules = rhel_stig_with_rollback_oscap_rules_xml.matches | default([]) -%}
+      {%- set titles = rhel_stig_with_rollback_oscap_rule_titles_xml.matches | default([]) -%}
+      {%- for item in rules -%}
+        {%- set rule = item.Rule | default(item) -%}
+        {%- set rule_id = rule.id | default('unknown') -%}
         {%- set short_id = rule_id.split('_rule_')[1] if '_rule_' in rule_id else rule_id -%}
         {%- set severity = rule.severity | default('unknown') -%}
+        {%- set title_obj = titles[loop.index0] if (loop.index0 < (titles | length)) else {} -%}
+        {%- set title_str = title_obj.title | default(title_obj.text | default(rule_id)) -%}
         {%- set _ = metadata.update({
           rule_id: {
             'short_id': short_id,
             'severity': severity,
             'category': 'CAT I' if severity == 'high' else ('CAT II' if severity == 'medium' else 'CAT III'),
-            'title': rule_id
+            'title': title_str
           }
         }) -%}
       {%- endfor -%}
       {{ metadata }}
-
-- name: Update rule metadata with titles (parallel iteration)
-  ansible.builtin.set_fact:
-    rhel_stig_with_rollback_oscap_rule_metadata: >-
-      {%- set updated = rhel_stig_with_rollback_oscap_rule_metadata -%}
-      {%- for rule in rhel_stig_with_rollback_oscap_rules_xml.matches | default([]) -%}
-        {%- for title in rhel_stig_with_rollback_oscap_rule_titles_xml.matches | default([]) -%}
-          {%- if loop.index0 == loop.index0 and updated[rule.id] is defined -%}
-            {%- set _ = updated[rule.id].update({'title': title.text}) -%}
-          {%- endif -%}
-        {%- endfor -%}
-      {%- endfor -%}
-      {{ updated }}
-  when:
-    - rhel_stig_with_rollback_oscap_rule_titles_xml.matches is defined
-    - rhel_stig_with_rollback_oscap_rules_xml.matches is defined
 
 - name: Extract all test results
   community.general.xml:
@@ -112,8 +101,10 @@
 
 - name: Process test results and categorize failures
   vars:
-    rule_id: "{{ item.0.idref }}"
-    result: "{{ item.1.text }}"
+    rr_attr: "{{ item.0['rule-result'] | default(item.0) }}"
+    rr_val: "{{ item.1.result | default(item.1.text | default('unknown')) }}"
+    rule_id: "{{ rr_attr.idref | default('unknown') }}"
+    result: "{{ rr_val | trim }}"
     metadata: >-
       {{ rhel_stig_with_rollback_oscap_rule_metadata[rule_id] | default({
         'short_id': rule_id,

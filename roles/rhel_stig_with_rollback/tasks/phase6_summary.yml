@@ -43,19 +43,19 @@
       - "Backup Archive         : {{ rhel_stig_with_rollback_backup_archive | default('Not created') }}"
       - >-
         Baseline Report        :
-        {{ rhel_stig_with_rollback_stig_audit_dir }}/baseline_{{ rhel_stig_with_rollback_backup_timestamp }}.html
+        {{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/baseline_{{ rhel_stig_with_rollback_backup_timestamp }}.html
       - >-
         {% if rhel_stig_with_rollback_apply_remediations | default(false) %}Post-Hardening Report   :
-        {{ rhel_stig_with_rollback_stig_audit_dir }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.html{% endif %}
+        {{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.html{% endif %}
       - >-
         {% if rhel_stig_with_rollback_apply_remediations | default(false) %}Remediation Log        :
-        {{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.log{% endif %}
-      - "========================================================================"
+        {{ rhel_stig_with_rollback_stig_work_dir | default('/opt/stig_work') }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.log{% endif %}
+      - "========================================================================="
 
 - name: Create rollback instructions file
-  when: rhel_stig_with_rollback_enable_auto_backup | default(false)
+  when: rhel_stig_with_rollback_enable_auto_backup | default(false) | bool
   ansible.builtin.copy:
-    dest: "{{ rhel_stig_with_rollback_backup_root }}/ROLLBACK_INSTRUCTIONS.txt"
+    dest: "{{ rhel_stig_with_rollback_backup_root | default('/opt/stig_backups') }}/ROLLBACK_INSTRUCTIONS.txt"
     mode: '0644'
     content: |
       ========================================================================
@@ -73,7 +73,7 @@
       1. Using the rollback playbook:
 
          ansible-playbook -i inventory playbooks/perform_rollback.yml \
-           -e rhel_stig_with_rollback_backup_name={{ rhel_stig_with_rollback_backup_name }}
+           -e rhel_stig_with_rollback_backup_name={{ rhel_stig_with_rollback_backup_name | default('pre_stig_backup') }}
 
       2. The rollback playbook will:
          - Restore configuration files
@@ -87,8 +87,8 @@
       ------------------------------------------------------------------------
 
       1. Extract the backup:
-         cd {{ rhel_stig_with_rollback_backup_root }}
-         tar -xzf {{ rhel_stig_with_rollback_backup_name }}.tar.gz
+         cd {{ rhel_stig_with_rollback_backup_root | default('/opt/stig_backups') }}
+         tar -xzf {{ rhel_stig_with_rollback_backup_name | default('pre_stig_backup') }}.tar.gz
 
       2. Selectively restore components:
 
@@ -127,7 +127,7 @@
       1. Access via console (physical, IPMI, or cloud console)
       2. Run the automated rollback command above
       3. Or manually restore SSH config:
-         cp {{ rhel_stig_with_rollback_backup_root }}/backup_{{ rhel_stig_with_rollback_backup_timestamp }}/config_files/etc/ssh/sshd_config /etc/ssh/
+         cp {{ rhel_stig_with_rollback_backup_root | default('/opt/stig_backups') }}/backup_{{ rhel_stig_with_rollback_backup_timestamp }}/config_files/etc/ssh/sshd_config /etc/ssh/
          systemctl restart sshd
 
       ========================================================================
@@ -138,7 +138,7 @@
       {{
         (rhel_stig_with_rollback_export_snow_artifacts | bool)
         if (rhel_stig_with_rollback_export_snow_artifacts is defined)
-        else ((ansible_snow_ticket_number | default('') | trim | length) > 0)
+        else ((ansible_snow_ticket_number | default('') | string | trim | length) > 0)
       }}
 
 - name: Export STIG report and resolution notes for ServiceNow workflow
@@ -148,9 +148,9 @@
       ansible.builtin.set_fact:
         _stig_report_to_upload: >-
           {{
-            (rhel_stig_with_rollback_stig_audit_dir ~ '/post_hardening_' ~ rhel_stig_with_rollback_backup_timestamp ~ '.html')
+            ((rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit')) ~ '/post_hardening_' ~ rhel_stig_with_rollback_backup_timestamp ~ '.html')
             if (rhel_stig_with_rollback_apply_remediations | default(false))
-            else (rhel_stig_with_rollback_stig_audit_dir ~ '/baseline_' ~ rhel_stig_with_rollback_backup_timestamp ~ '.html')
+            else ((rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit')) ~ '/baseline_' ~ rhel_stig_with_rollback_backup_timestamp ~ '.html')
           }}
 
     - name: Check if STIG HTML report exists on target host
@@ -177,6 +177,7 @@
             {%- if rhel_stig_with_rollback_apply_remediations | default(false) and summary_post_score != 'N/A' %}
              | Post-Hardening: {{ summary_post_score }}%
             {%- endif -%}.
-            {%- if rhel_stig_with_rollback_stig_rules_to_exclude | default([]) | length > 0 %}
-             Excluded rules ({{ rhel_stig_with_rollback_stig_rules_to_exclude | length }}): {{ rhel_stig_with_rollback_stig_rules_to_exclude | join(', ') }}.
+            {%- set _summary_excl = _final_exclude_rules | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([])) -%}
+            {%- if _summary_excl is iterable and _summary_excl is not string and (_summary_excl | length > 0) %}
+             Excluded rules ({{ _summary_excl | length }}): {{ _summary_excl | join(', ') }}.
             {%- endif -%}
