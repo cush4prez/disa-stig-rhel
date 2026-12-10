@@ -6,27 +6,13 @@
   block:
     - name: Normalize audit mode, selected rules, and excluded rules lists
       ansible.builtin.set_fact:
-        _normalized_rules_list: >-
-          {%- set raw = stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])) -%}
-          {%- if raw is string -%}
-            {{ raw.replace('\n', ',').split(',') | map('trim') | reject('equalto', '') | list }}
-          {%- elif raw is iterable -%}
-            {{ raw | map('trim') | reject('equalto', '') | list }}
-          {%- else -%}
-            []
-          {%- endif -%}
-        _normalized_exclude_list: >-
-          {%- set raw_excl = exclude_rules
-              | default(stig_rules_exclude_input
-              | default(rhel_stig_with_rollback_stig_rules_to_exclude
-              | default([]))) -%}
-          {%- if raw_excl is string -%}
-            {{ raw_excl.replace('\n', ',').split(',') | map('trim') | reject('equalto', '') | list }}
-          {%- elif raw_excl is iterable -%}
-            {{ raw_excl | map('trim') | reject('equalto', '') | list }}
-          {%- else -%}
-            []
-          {%- endif -%}
+        _raw_rules_input: "{{ stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])) }}"
+        _raw_exclude_input: "{{ exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([]))) }}"
+
+    - name: Convert rule inputs to proper lists
+      ansible.builtin.set_fact:
+        _normalized_rules_list: "{{ (_raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else (_raw_rules_input | list)) | map('trim') | reject('equalto', '') | list }}"
+        _normalized_exclude_list: "{{ (_raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else (_raw_exclude_input | list)) | map('trim') | reject('equalto', '') | list }}"
 
     - name: Determine effective audit mode
       ansible.builtin.set_fact:
