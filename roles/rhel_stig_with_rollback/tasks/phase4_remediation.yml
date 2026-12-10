@@ -7,7 +7,7 @@
     - name: Normalize audit mode, selected rules, and excluded rules lists
       ansible.builtin.set_fact:
         _normalized_rules_list: >-
-          {%- set raw = rhel_stig_with_rollback_stig_rules_to_apply | default([]) -%}
+          {%- set raw = stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])) -%}
           {%- if raw is string -%}
             {{ raw.replace('\n', ',').split(',') | map('trim') | reject('equalto', '') | list }}
           {%- elif raw is iterable -%}
@@ -129,17 +129,17 @@
             {%- else -%}
               {%- for task in all_tasks -%}
                 {%- set ns = namespace(excluded=false) -%}
-                {%- set tname = task.name | default('') -%}
-                {%- if '_rule_' in tname -%}
-                  {%- set short_from_name = tname | regex_replace('^.*_rule_([^\\s\'\"]+).*$', '\\1') -%}
-                  {%- if short_from_name in excl_rules -%}
+                {%- set tname_lower = (task.name | default('')) | lower -%}
+                {%- for excl in excl_rules -%}
+                  {%- set excl_lower = excl | lower -%}
+                  {%- if excl_lower in tname_lower -%}
                     {%- set ns.excluded = true -%}
                   {%- endif -%}
-                {%- endif -%}
-                {%- for tag in task.tags | default([]) -%}
-                  {%- if tag is string and (tag | regex_replace('^.*_rule_', '')) in excl_rules -%}
-                    {%- set ns.excluded = true -%}
-                  {%- endif -%}
+                  {%- for tag in task.tags | default([]) -%}
+                    {%- if tag is string and excl_lower in (tag | lower) -%}
+                      {%- set ns.excluded = true -%}
+                    {%- endif -%}
+                  {%- endfor -%}
                 {%- endfor -%}
                 {%- if not ns.excluded -%}
                   {%- set _ = out_tasks.append(task) -%}
@@ -149,20 +149,17 @@
           {%- else -%}
             {%- for task in all_tasks -%}
               {%- set ns = namespace(matched=false) -%}
-              {%- set tname = task.name | default('') -%}
-              {%- if '_rule_' in tname -%}
-                {%- set short_from_name = tname | regex_replace('^.*_rule_([^\\s\'\"]+).*$', '\\1') -%}
-                {%- if short_from_name in req_rules -%}
+              {%- set tname_lower = (task.name | default('')) | lower -%}
+              {%- for req in req_rules -%}
+                {%- set req_lower = req | lower -%}
+                {%- if req_lower in tname_lower -%}
                   {%- set ns.matched = true -%}
                 {%- endif -%}
-              {%- endif -%}
-              {%- for tag in task.tags | default([]) -%}
-                {%- if tag is string -%}
-                  {%- set short_tag = tag | regex_replace('^.*_rule_', '') -%}
-                  {%- if short_tag in req_rules -%}
+                {%- for tag in task.tags | default([]) -%}
+                  {%- if tag is string and req_lower in (tag | lower) -%}
                     {%- set ns.matched = true -%}
                   {%- endif -%}
-                {%- endif -%}
+                {%- endfor -%}
               {%- endfor -%}
               {%- if ns.matched -%}
                 {%- set _ = out_tasks.append(task) -%}
