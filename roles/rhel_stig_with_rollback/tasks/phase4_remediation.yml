@@ -4,15 +4,24 @@
 - name: Apply STIG hardening
   when: rhel_stig_with_rollback_apply_remediations | bool
   block:
-    - name: Normalize audit mode, selected rules, and excluded rules lists
+    - name: Capture raw rule inputs from Survey or Extra Vars
       ansible.builtin.set_fact:
         _raw_rules_input: "{{ stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])) }}"
         _raw_exclude_input: "{{ exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([]))) }}"
+        _normalized_rules_list: []
+        _normalized_exclude_list: []
 
-    - name: Convert rule inputs to proper lists
+    - name: Build normalized selected rules list
       ansible.builtin.set_fact:
-        _normalized_rules_list: "{{ (_raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else (_raw_rules_input | list)) | map('trim') | reject('equalto', '') | list }}"
-        _normalized_exclude_list: "{{ (_raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else (_raw_exclude_input | list)) | map('trim') | reject('equalto', '') | list }}"
+        _normalized_rules_list: "{{ _normalized_rules_list + [item | trim] }}"
+      loop: "{{ _raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else (_raw_rules_input | list) }}"
+      when: item | trim | length > 0
+
+    - name: Build normalized excluded rules list
+      ansible.builtin.set_fact:
+        _normalized_exclude_list: "{{ _normalized_exclude_list + [item | trim] }}"
+      loop: "{{ _raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else (_raw_exclude_input | list) }}"
+      when: item | trim | length > 0
 
     - name: Determine effective audit mode
       ansible.builtin.set_fact:
@@ -100,8 +109,12 @@
           {%- set play_vars = play.vars | default({}) -%}
           {%- set tailoring_vars = rhel_stig_with_rollback_tailoring_vars | default({}) -%}
           {%- set all_tasks = play.tasks | default([]) -%}
-          {%- set req_rules = rhel_stig_with_rollback_stig_rules_to_apply | map('regex_replace', '^.*_rule_', '') | list -%}
-          {%- set excl_rules = rhel_stig_with_rollback_stig_rules_to_exclude | map('regex_replace', '^.*_rule_', '') | list -%}
+          {%- set raw_req = rhel_stig_with_rollback_stig_rules_to_apply -%}
+          {%- set raw_excl = rhel_stig_with_rollback_stig_rules_to_exclude -%}
+          {%- set req_list = (raw_req.split(',') if raw_req is string else raw_req) | map('trim') | reject('equalto', '') | list -%}
+          {%- set excl_list = (raw_excl.split(',') if raw_excl is string else raw_excl) | map('trim') | reject('equalto', '') | list -%}
+          {%- set req_rules = req_list | map('regex_replace', '^.*_rule_', '') | list -%}
+          {%- set excl_rules = excl_list | map('regex_replace', '^.*_rule_', '') | list -%}
           {%- set out_tasks = [] -%}
           {%- if play_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Load OSCAP playbook variables', 'ansible.builtin.set_fact': play_vars}) -%}
@@ -118,11 +131,11 @@
                 {%- set tname_lower = (task.name | default('')) | lower -%}
                 {%- for excl in excl_rules -%}
                   {%- set excl_lower = excl | lower -%}
-                  {%- if excl_lower in tname_lower -%}
+                  {%- if excl_lower | length > 2 and excl_lower in tname_lower -%}
                     {%- set ns.excluded = true -%}
                   {%- endif -%}
                   {%- for tag in task.tags | default([]) -%}
-                    {%- if tag is string and excl_lower in (tag | lower) -%}
+                    {%- if tag is string and excl_lower | length > 2 and excl_lower in (tag | lower) -%}
                       {%- set ns.excluded = true -%}
                     {%- endif -%}
                   {%- endfor -%}
@@ -138,11 +151,11 @@
               {%- set tname_lower = (task.name | default('')) | lower -%}
               {%- for req in req_rules -%}
                 {%- set req_lower = req | lower -%}
-                {%- if req_lower in tname_lower -%}
+                {%- if req_lower | length > 2 and req_lower in tname_lower -%}
                   {%- set ns.matched = true -%}
                 {%- endif -%}
                 {%- for tag in task.tags | default([]) -%}
-                  {%- if tag is string and req_lower in (tag | lower) -%}
+                  {%- if tag is string and req_lower | length > 2 and req_lower in (tag | lower) -%}
                     {%- set ns.matched = true -%}
                   {%- endif -%}
                 {%- endfor -%}
