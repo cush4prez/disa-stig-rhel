@@ -1,9 +1,4 @@
 ---
-
-### 3. Updated `group_vars/all.yml`
-
-```yaml
----
 # Global variables for all hosts
 # These can be overridden in AAP Job Templates via Extra Variables
 
