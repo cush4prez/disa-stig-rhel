@@ -8,18 +8,18 @@
       ansible.builtin.set_fact:
         _raw_rules_input: "{{ stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])) }}"
         _raw_exclude_input: "{{ exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([]))) }}"
-        _normalized_rules_list: []
-        _normalized_exclude_list: []
+        _final_apply_rules: []
+        _final_exclude_rules: []
 
     - name: Build normalized selected rules list
       ansible.builtin.set_fact:
-        _normalized_rules_list: "{{ _normalized_rules_list + [item | trim] }}"
+        _final_apply_rules: "{{ _final_apply_rules + [item | trim] }}"
       loop: "{{ _raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else (_raw_rules_input | list) }}"
       when: item | trim | length > 0
 
     - name: Build normalized excluded rules list
       ansible.builtin.set_fact:
-        _normalized_exclude_list: "{{ _normalized_exclude_list + [item | trim] }}"
+        _final_exclude_rules: "{{ _final_exclude_rules + [item | trim] }}"
       loop: "{{ _raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else (_raw_exclude_input | list) }}"
       when: item | trim | length > 0
 
@@ -29,7 +29,7 @@
           {%- set explicit_mode = stig_audit_mode | default(rhel_stig_with_rollback_stig_audit_mode | default('')) | string | trim | lower -%}
           {%- if explicit_mode in ['selective', 'full'] -%}
             {{ explicit_mode }}
-          {%- elif _normalized_rules_list | length > 0 -%}
+          {%- elif _final_apply_rules | length > 0 -%}
             selective
           {%- else -%}
             full
@@ -37,31 +37,29 @@
 
     - name: Check if selective audit is requested
       ansible.builtin.set_fact:
-        rhel_stig_with_rollback_selective_mode: >-
+        _is_selective_mode: >-
           {{
             (_effective_audit_mode == 'selective') and
-            (_normalized_rules_list | length > 0)
+            (_final_apply_rules | length > 0)
           }}
-        rhel_stig_with_rollback_stig_rules_to_apply: "{{ _normalized_rules_list }}"
-        rhel_stig_with_rollback_stig_rules_to_exclude: "{{ _normalized_exclude_list }}"
 
     - name: Display remediation mode
       ansible.builtin.debug:
         msg:
           - "========================================================================="
-          - "{% if rhel_stig_with_rollback_selective_mode %}SELECTIVE STIG REMEDIATION{% else %}FULL STIG REMEDIATION{% endif %}"
+          - "{% if _is_selective_mode %}SELECTIVE STIG REMEDIATION{% else %}FULL STIG REMEDIATION{% endif %}"
           - "========================================================================="
           - >-
-            {{ 'Applying ' ~ (rhel_stig_with_rollback_stig_rules_to_apply | length) ~ ' selected rules'
-                if rhel_stig_with_rollback_selective_mode else 'Applying all STIG rules from profile' }}
+            {{ 'Applying ' ~ (_final_apply_rules | length) ~ ' selected rules'
+                if _is_selective_mode else 'Applying all STIG rules from profile' }}
           - >-
-            {% if rhel_stig_with_rollback_selective_mode -%}
-            Selected rules:{% for rule in rhel_stig_with_rollback_stig_rules_to_apply %}  - {{ rule }}{% endfor %}
+            {% if _is_selective_mode -%}
+            Selected rules:{% for rule in _final_apply_rules %}  - {{ rule }}{% endfor %}
             {%- endif %}
           - >-
-            {% if not rhel_stig_with_rollback_selective_mode and (rhel_stig_with_rollback_stig_rules_to_exclude | length > 0) -%}
-            Excluded rules ({{ rhel_stig_with_rollback_stig_rules_to_exclude | length }}):
-            {% for rule in rhel_stig_with_rollback_stig_rules_to_exclude %}  - {{ rule }}{% endfor %}
+            {% if not _is_selective_mode and (_final_exclude_rules | length > 0) -%}
+            Excluded rules ({{ _final_exclude_rules | length }}):
+            {% for rule in _final_exclude_rules %}  - {{ rule }}{% endfor %}
             {%- endif %}
           - "========================================================================="
 
@@ -109,12 +107,8 @@
           {%- set play_vars = play.vars | default({}) -%}
           {%- set tailoring_vars = rhel_stig_with_rollback_tailoring_vars | default({}) -%}
           {%- set all_tasks = play.tasks | default([]) -%}
-          {%- set raw_req = rhel_stig_with_rollback_stig_rules_to_apply -%}
-          {%- set raw_excl = rhel_stig_with_rollback_stig_rules_to_exclude -%}
-          {%- set req_list = (raw_req.split(',') if raw_req is string else raw_req) | map('trim') | reject('equalto', '') | list -%}
-          {%- set excl_list = (raw_excl.split(',') if raw_excl is string else raw_excl) | map('trim') | reject('equalto', '') | list -%}
-          {%- set req_rules = req_list | map('regex_replace', '^.*_rule_', '') | list -%}
-          {%- set excl_rules = excl_list | map('regex_replace', '^.*_rule_', '') | list -%}
+          {%- set req_rules = _final_apply_rules | map('regex_replace', '^.*_rule_', '') | list -%}
+          {%- set excl_rules = _final_exclude_rules | map('regex_replace', '^.*_rule_', '') | list -%}
           {%- set out_tasks = [] -%}
           {%- if play_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Load OSCAP playbook variables', 'ansible.builtin.set_fact': play_vars}) -%}
@@ -122,7 +116,7 @@
           {%- if tailoring_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Apply organization tailoring overrides', 'ansible.builtin.set_fact': tailoring_vars}) -%}
           {%- endif -%}
-          {%- if not rhel_stig_with_rollback_selective_mode -%}
+          {%- if not _is_selective_mode -%}
             {%- if excl_rules | length == 0 -%}
               {%- set _ = out_tasks.extend(all_tasks) -%}
             {%- else -%}
@@ -250,18 +244,18 @@
       ansible.builtin.copy:
         dest: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.log"
         content: |
-          MODE: {% if rhel_stig_with_rollback_selective_mode %}SELECTIVE{% else %}FULL{% endif %}
+          MODE: {% if _is_selective_mode %}SELECTIVE{% else %}FULL{% endif %}
 
-          {% if rhel_stig_with_rollback_selective_mode %}
-          SELECTED RULES ({{ rhel_stig_with_rollback_stig_rules_to_apply | length }}):
-          {% for rule in rhel_stig_with_rollback_stig_rules_to_apply %}
+          {% if _is_selective_mode %}
+          SELECTED RULES ({{ _final_apply_rules | length }}):
+          {% for rule in _final_apply_rules %}
             - {{ rule }}
           {% endfor %}
           {% endif %}
 
-          {% if not rhel_stig_with_rollback_selective_mode and (rhel_stig_with_rollback_stig_rules_to_exclude | length > 0) %}
-          EXCLUDED RULES ({{ rhel_stig_with_rollback_stig_rules_to_exclude | length }}):
-          {% for rule in rhel_stig_with_rollback_stig_rules_to_exclude %}
+          {% if not _is_selective_mode and (_final_exclude_rules | length > 0) %}
+          EXCLUDED RULES ({{ _final_exclude_rules | length }}):
+          {% for rule in _final_exclude_rules %}
             - {{ rule }}
           {% endfor %}
           {% endif %}
