@@ -2,7 +2,7 @@
 # Phase 4: Generate and apply STIG remediations (100% Native Ansible - Full, Selective, Exclusions & Tailoring)
 
 - name: Apply STIG hardening
-  when: rhel_stig_with_rollback_apply_remediations | bool
+  when: rhel_stig_with_rollback_apply_remediations | default(false) | bool
   block:
     - name: Capture raw rule inputs from Survey or Extra Vars
       ansible.builtin.set_fact:
@@ -107,8 +107,8 @@
           {%- set play_vars = play.vars | default({}) -%}
           {%- set tailoring_vars = rhel_stig_with_rollback_tailoring_vars | default({}) -%}
           {%- set all_tasks = play.tasks | default([]) -%}
-          {%- set req_rules = _final_apply_rules | map('regex_replace', '^.*_rule_', '') | list -%}
-          {%- set excl_rules = _final_exclude_rules | map('regex_replace', '^.*_rule_', '') | list -%}
+          {%- set req_rules = _final_apply_rules | map('regex_replace', '^.*_rule_', '') | map('lower') | list -%}
+          {%- set excl_rules = _final_exclude_rules | map('regex_replace', '^.*_rule_', '') | map('lower') | list -%}
           {%- set out_tasks = [] -%}
           {%- if play_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Load OSCAP playbook variables', 'ansible.builtin.set_fact': play_vars}) -%}
@@ -122,17 +122,15 @@
             {%- else -%}
               {%- for task in all_tasks -%}
                 {%- set ns = namespace(excluded=false) -%}
-                {%- set tname_lower = (task.name | default('')) | lower -%}
-                {%- for excl in excl_rules -%}
-                  {%- set excl_lower = excl | lower -%}
-                  {%- if excl_lower | length > 2 and excl_lower in tname_lower -%}
-                    {%- set ns.excluded = true -%}
+                {%- for tag in task.tags | default([]) -%}
+                  {%- if tag is string and '_rule_' in tag -%}
+                    {%- set short_tag = (tag | regex_replace('^.*_rule_', '')) | lower -%}
+                    {%- for excl in excl_rules -%}
+                      {%- if excl | length > 2 and (short_tag == excl or short_tag.startswith(excl ~ '_')) -%}
+                        {%- set ns.excluded = true -%}
+                      {%- endif -%}
+                    {%- endfor -%}
                   {%- endif -%}
-                  {%- for tag in task.tags | default([]) -%}
-                    {%- if tag is string and excl_lower | length > 2 and excl_lower in (tag | lower) -%}
-                      {%- set ns.excluded = true -%}
-                    {%- endif -%}
-                  {%- endfor -%}
                 {%- endfor -%}
                 {%- if not ns.excluded -%}
                   {%- set _ = out_tasks.append(task) -%}
@@ -142,17 +140,15 @@
           {%- else -%}
             {%- for task in all_tasks -%}
               {%- set ns = namespace(matched=false) -%}
-              {%- set tname_lower = (task.name | default('')) | lower -%}
-              {%- for req in req_rules -%}
-                {%- set req_lower = req | lower -%}
-                {%- if req_lower | length > 2 and req_lower in tname_lower -%}
-                  {%- set ns.matched = true -%}
+              {%- for tag in task.tags | default([]) -%}
+                {%- if tag is string and '_rule_' in tag -%}
+                  {%- set short_tag = (tag | regex_replace('^.*_rule_', '')) | lower -%}
+                  {%- for req in req_rules -%}
+                    {%- if req | length > 2 and (short_tag == req or short_tag.startswith(req ~ '_')) -%}
+                      {%- set ns.matched = true -%}
+                    {%- endif -%}
+                  {%- endfor -%}
                 {%- endif -%}
-                {%- for tag in task.tags | default([]) -%}
-                  {%- if tag is string and req_lower | length > 2 and req_lower in (tag | lower) -%}
-                    {%- set ns.matched = true -%}
-                  {%- endif -%}
-                {%- endfor -%}
               {%- endfor -%}
               {%- if ns.matched -%}
                 {%- set _ = out_tasks.append(task) -%}
