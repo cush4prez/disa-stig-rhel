@@ -37,38 +37,6 @@
             msg: "{{ _target_setup.msg | default('Host unreachable during fact gathering') }}"
           when: _target_setup.unreachable | default(false)
 
-        - name: Map optional STIG survey inputs dynamically to target role variables
-          ansible.builtin.set_fact:
-            "{{ target_role_name | trim }}_stig_rules_to_apply": >-
-              {{
-                (
-                  (stig_rules_input.replace('\n', ',').split(',') if stig_rules_input is string else stig_rules_input)
-                  | map('trim')
-                  | reject('equalto', '')
-                  | list
-                ) | to_json | from_json
-              }}
-          when:
-            - stig_rules_input is defined
-            - stig_rules_input | string | trim | length > 0
-
-        - name: Map optional STIG exclude survey input dynamically to target role variable
-          vars:
-            _raw_excl: "{{ exclude_rules | default(stig_rules_exclude_input | default('')) }}"
-          ansible.builtin.set_fact:
-            "{{ target_role_name | trim }}_stig_rules_to_exclude": >-
-              {{
-                (
-                  (_raw_excl.replace('\n', ',').split(',') if _raw_excl is string else _raw_excl)
-                  | map('trim')
-                  | reject('equalto', '')
-                  | list
-                ) | to_json | from_json
-              }}
-          when:
-            - (exclude_rules is defined and (exclude_rules | string | trim | length > 0)) or
-              (stig_rules_exclude_input is defined and (stig_rules_exclude_input | string | trim | length > 0))
-
         - name: Execute target RHEL DISA STIG role
           ansible.builtin.include_role:
             name: "{{ target_role_name | trim }}"

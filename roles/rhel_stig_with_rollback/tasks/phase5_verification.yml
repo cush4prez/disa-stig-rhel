@@ -2,7 +2,7 @@
 # Phase 5: Post-hardening operational verification
 
 - name: Verify system is still operational (not checking compliance)
-  when: rhel_stig_with_rollback_apply_remediations
+  when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
   block:
   - name: Run comprehensive operational check
     ansible.builtin.include_tasks: verify_operational.yml
@@ -34,14 +34,16 @@
         =========================================================================
 
   - name: Decide if rollback is needed based on operability
-    when: not rhel_stig_with_rollback_system_is_operable and rhel_stig_with_rollback_auto_rollback_on_failure
+    when:
+      - not (rhel_stig_with_rollback_system_is_operable | default(true) | bool)
+      - rhel_stig_with_rollback_auto_rollback_on_failure | default(true) | bool
     block:
       - name: Set failure details for inoperable system
         ansible.builtin.set_fact:
           rhel_stig_with_rollback_failure_reason: "System is inoperable after STIG hardening"
           rhel_stig_with_rollback_failure_details: "Critical failures: {{ rhel_stig_with_rollback_operational_failures | join(', ') }}"
           rhel_stig_with_rollback_failure_log_location: >-
-            {{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.log
+            {{ rhel_stig_with_rollback_stig_work_dir | default('/opt/stig_work') }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.log
           rhel_stig_with_rollback_failure_type: "system_inoperable"
 
       - name: Display rollback warning
@@ -58,31 +60,31 @@
   ansible.builtin.command: >
     oscap xccdf eval
     --profile {{ rhel_stig_with_rollback_stig_profile_id }}
-    --results "{{ rhel_stig_with_rollback_stig_audit_dir }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.xml"
-    --results-arf "{{ rhel_stig_with_rollback_stig_audit_dir }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}-arf.xml"
-    --report "{{ rhel_stig_with_rollback_stig_audit_dir }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.html"
+    --results "{{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.xml"
+    --results-arf "{{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}-arf.xml"
+    --report "{{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.html"
     "{{ rhel_stig_with_rollback_scap_ds_path }}"
   register: rhel_stig_with_rollback_post_scan
   failed_when: false
   changed_when: false
-  when: rhel_stig_with_rollback_apply_remediations
+  when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
 
 - name: Check if post-hardening audit XML exists
   ansible.builtin.stat:
-    path: "{{ rhel_stig_with_rollback_stig_audit_dir }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.xml"
+    path: "{{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.xml"
   register: rhel_stig_with_rollback_post_xml_stat
-  when: rhel_stig_with_rollback_apply_remediations
+  when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
 
 - name: Parse post-hardening audit results (native)
   when:
-    - rhel_stig_with_rollback_apply_remediations | default(true)
+    - (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
     - rhel_stig_with_rollback_post_xml_stat.stat.exists | default(false)
-    - rhel_stig_with_rollback_use_native_parsing | default(true)
+    - rhel_stig_with_rollback_use_native_parsing | default(true) | bool
   block:
     - name: Parse OSCAP score for post-hardening
       ansible.builtin.include_tasks: parse_oscap_score.yml
       vars:
-        oscap_xml_file: "{{ rhel_stig_with_rollback_stig_audit_dir }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.xml"
+        oscap_xml_file: "{{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.xml"
 
     - name: Set post score variables
       ansible.builtin.set_fact:

@@ -1,6 +1,10 @@
 ---
 # Phase 6: Final summary, rollback instructions, and conditional ServiceNow artifact export
 
+- name: Set effective remediation flag for summary
+  ansible.builtin.set_fact:
+    _summary_remediations_applied: "{{ (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool }}"
+
 - name: Normalize score variables for summary display
   ansible.builtin.set_fact:
     summary_baseline_score: >-
@@ -34,10 +38,10 @@
       - "RHEL Version           : {{ ansible_facts['distribution_version'] }}"
       - "Baseline Compliance    : {{ summary_baseline_score }}%"
       - >-
-        {% if rhel_stig_with_rollback_apply_remediations | default(false) and summary_post_score != 'N/A' %}
+        {% if _summary_remediations_applied and summary_post_score != 'N/A' %}
         Post-Hardening Compliance : {{ summary_post_score }}%{% endif %}
       - >-
-        {% if rhel_stig_with_rollback_apply_remediations | default(false) and summary_post_score != 'N/A' and summary_baseline_score != 'N/A' %}
+        {% if _summary_remediations_applied and summary_post_score != 'N/A' and summary_baseline_score != 'N/A' %}
         Compliance Improvement : +{{ (summary_post_score | float - summary_baseline_score | float) | round(2) }}%{% endif %}
       - "-------------------------------------------------------------------------"
       - "Backup Archive         : {{ rhel_stig_with_rollback_backup_archive | default('Not created') }}"
@@ -45,10 +49,10 @@
         Baseline Report        :
         {{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/baseline_{{ rhel_stig_with_rollback_backup_timestamp }}.html
       - >-
-        {% if rhel_stig_with_rollback_apply_remediations | default(false) %}Post-Hardening Report   :
+        {% if _summary_remediations_applied %}Post-Hardening Report   :
         {{ rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit') }}/post_hardening_{{ rhel_stig_with_rollback_backup_timestamp }}.html{% endif %}
       - >-
-        {% if rhel_stig_with_rollback_apply_remediations | default(false) %}Remediation Log        :
+        {% if _summary_remediations_applied %}Remediation Log        :
         {{ rhel_stig_with_rollback_stig_work_dir | default('/opt/stig_work') }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.log{% endif %}
       - "========================================================================="
 
@@ -149,7 +153,7 @@
         _stig_report_to_upload: >-
           {{
             ((rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit')) ~ '/post_hardening_' ~ rhel_stig_with_rollback_backup_timestamp ~ '.html')
-            if (rhel_stig_with_rollback_apply_remediations | default(false))
+            if _summary_remediations_applied
             else ((rhel_stig_with_rollback_stig_audit_dir | default('/opt/stig_audit')) ~ '/baseline_' ~ rhel_stig_with_rollback_backup_timestamp ~ '.html')
           }}
 
@@ -171,10 +175,10 @@
           ansible_snow_attachment_filename: "{{ inventory_hostname }}_stig_report_{{ rhel_stig_with_rollback_backup_timestamp }}.html"
           ansible_snow_attachment_type: "text/html"
           ansible_snow_close_notes: >-
-            RHEL {{ ansible_facts['distribution_major_version'] }} DISA STIG {{ 'remediation' if (rhel_stig_with_rollback_apply_remediations | default(false)) else 'audit' }}
+            RHEL {{ ansible_facts['distribution_major_version'] }} DISA STIG {{ 'remediation' if _summary_remediations_applied else 'audit' }}
             completed on {{ inventory_hostname }}.
             Baseline: {{ summary_baseline_score }}%
-            {%- if rhel_stig_with_rollback_apply_remediations | default(false) and summary_post_score != 'N/A' %}
+            {%- if _summary_remediations_applied and summary_post_score != 'N/A' %}
              | Post-Hardening: {{ summary_post_score }}%
             {%- endif -%}.
             {%- set _summary_excl = _final_exclude_rules | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([])) -%}
