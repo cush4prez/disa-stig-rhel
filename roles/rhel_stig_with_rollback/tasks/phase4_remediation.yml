@@ -1,27 +1,52 @@
 ---
-# Phase 4: Generate and apply STIG remediations (100% Native Ansible - Full, Selective, Exclusions & Tailoring)
+# Phase 4: Generate and apply STIG remediations (100% native modules, immune to JINJA2_NATIVE=false)
 
 - name: Apply STIG hardening
-  when: rhel_stig_with_rollback_apply_remediations | bool
+  when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
   block:
-    - name: Capture raw rule inputs from Survey or Extra Vars
+    - name: Capture raw rule inputs as plain strings
       ansible.builtin.set_fact:
-        _raw_rules_input: "{{ stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])) }}"
-        _raw_exclude_input: "{{ exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([]))) }}"
-        _final_apply_rules: []
-        _final_exclude_rules: []
+        _raw_rules_str: "{{ stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default('')) | string }}"
+        _raw_exclude_str: "{{ exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default(''))) | string }}"
 
-    - name: Build normalized selected rules list
+    - name: Compute normalized rule metadata as plain strings
       ansible.builtin.set_fact:
-        _final_apply_rules: "{{ _final_apply_rules + [item | trim] }}"
-      loop: "{{ _raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else (_raw_rules_input | list) }}"
-      when: item | trim | length > 0
-
-    - name: Build normalized excluded rules list
-      ansible.builtin.set_fact:
-        _final_exclude_rules: "{{ _final_exclude_rules + [item | trim] }}"
-      loop: "{{ _raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else (_raw_exclude_input | list) }}"
-      when: item | trim | length > 0
+        _clean_apply_csv: >-
+          {%- set items = [] -%}
+          {%- for raw in _raw_rules_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
+            {%- if clean | length > 2 and clean not in ['none', 'all', 'full', 'null'] -%}
+              {%- set _ = items.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ items | join(', ') }}
+        _apply_rule_count: >-
+          {%- set items = [] -%}
+          {%- for raw in _raw_rules_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
+            {%- if clean | length > 2 and clean not in ['none', 'all', 'full', 'null'] -%}
+              {%- set _ = items.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ items | length }}
+        _clean_exclude_csv: >-
+          {%- set items = [] -%}
+          {%- for raw in _raw_exclude_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
+            {%- if clean | length > 2 and clean not in ['none', 'null'] -%}
+              {%- set _ = items.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ items | join(', ') }}
+        _exclude_rule_count: >-
+          {%- set items = [] -%}
+          {%- for raw in _raw_exclude_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
+            {%- if clean | length > 2 and clean not in ['none', 'null'] -%}
+              {%- set _ = items.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ items | length }}
 
     - name: Determine effective audit mode
       ansible.builtin.set_fact:
@@ -29,7 +54,7 @@
           {%- set explicit_mode = stig_audit_mode | default(rhel_stig_with_rollback_stig_audit_mode | default('')) | string | trim | lower -%}
           {%- if explicit_mode in ['selective', 'full'] -%}
             {{ explicit_mode }}
-          {%- elif _final_apply_rules | length > 0 -%}
+          {%- elif (_apply_rule_count | int) > 0 -%}
             selective
           {%- else -%}
             full
@@ -40,7 +65,7 @@
         _is_selective_mode: >-
           {{
             (_effective_audit_mode == 'selective') and
-            (_final_apply_rules | length > 0)
+            ((_apply_rule_count | int) > 0)
           }}
 
     - name: Display remediation mode
@@ -50,16 +75,11 @@
           - "{% if _is_selective_mode %}SELECTIVE STIG REMEDIATION{% else %}FULL STIG REMEDIATION{% endif %}"
           - "========================================================================="
           - >-
-            {{ 'Applying ' ~ (_final_apply_rules | length) ~ ' selected rules'
+            {{ 'Applying ' ~ _apply_rule_count ~ ' selected rules'
                 if _is_selective_mode else 'Applying all STIG rules from profile' }}
           - >-
-            {% if _is_selective_mode -%}
-            Selected rules:{% for rule in _final_apply_rules %}  - {{ rule }}{% endfor %}
-            {%- endif %}
-          - >-
-            {% if not _is_selective_mode and (_final_exclude_rules | length > 0) -%}
-            Excluded rules ({{ _final_exclude_rules | length }}):
-            {% for rule in _final_exclude_rules %}  - {{ rule }}{% endfor %}
+            {% if not _is_selective_mode and (_exclude_rule_count | int) > 0 -%}
+            Excluded rules ({{ _exclude_rule_count }}): {{ _clean_exclude_csv }}
             {%- endif %}
           - "========================================================================="
 
@@ -85,30 +105,22 @@
         not rhel_stig_with_rollback_full_playbook_stat.stat.exists or
         rhel_stig_with_rollback_full_playbook_stat.stat.size | default(0) < 100
 
-    - name: Fetch generated remediation playbook to controller
-      ansible.builtin.fetch:
-        src: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_full_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        dest: "/tmp/remediation_full_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        flat: true
-
-    - name: Read generated remediation playbook on controller
+    - name: Read generated remediation playbook on target host
       ansible.builtin.slurp:
-        src: "/tmp/remediation_full_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-      delegate_to: localhost
-      become: false
+        src: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_full_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
       register: _raw_oscap_playbook_b64
 
-    - name: Write executable remediation task list directly on controller (avoids double-templating)
+    - name: Build filtered remediation task list on target host
       ansible.builtin.copy:
-        dest: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
+        dest: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
         mode: '0644'
         content: >-
           {%- set play = (_raw_oscap_playbook_b64.content | b64decode | from_yaml)[0] -%}
           {%- set play_vars = play.vars | default({}) -%}
           {%- set tailoring_vars = rhel_stig_with_rollback_tailoring_vars | default({}) -%}
           {%- set all_tasks = play.tasks | default([]) -%}
-          {%- set req_rules = _final_apply_rules | map('regex_replace', '^.*_rule_', '') | list -%}
-          {%- set excl_rules = _final_exclude_rules | map('regex_replace', '^.*_rule_', '') | list -%}
+          {%- set req_rules = _clean_apply_csv.split(', ') if (_apply_rule_count | int) > 0 else [] -%}
+          {%- set excl_rules = _clean_exclude_csv.split(', ') if (_exclude_rule_count | int) > 0 else [] -%}
           {%- set out_tasks = [] -%}
           {%- if play_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Load OSCAP playbook variables', 'ansible.builtin.set_fact': play_vars}) -%}
@@ -122,17 +134,15 @@
             {%- else -%}
               {%- for task in all_tasks -%}
                 {%- set ns = namespace(excluded=false) -%}
-                {%- set tname_lower = (task.name | default('')) | lower -%}
-                {%- for excl in excl_rules -%}
-                  {%- set excl_lower = excl | lower -%}
-                  {%- if excl_lower | length > 2 and excl_lower in tname_lower -%}
-                    {%- set ns.excluded = true -%}
+                {%- for tag in task.tags | default([]) -%}
+                  {%- if tag is string and '_rule_' in tag -%}
+                    {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
+                    {%- for excl in excl_rules -%}
+                      {%- if excl | length > 2 and (short_tag == excl or short_tag.startswith(excl ~ '_')) -%}
+                        {%- set ns.excluded = true -%}
+                      {%- endif -%}
+                    {%- endfor -%}
                   {%- endif -%}
-                  {%- for tag in task.tags | default([]) -%}
-                    {%- if tag is string and excl_lower | length > 2 and excl_lower in (tag | lower) -%}
-                      {%- set ns.excluded = true -%}
-                    {%- endif -%}
-                  {%- endfor -%}
                 {%- endfor -%}
                 {%- if not ns.excluded -%}
                   {%- set _ = out_tasks.append(task) -%}
@@ -142,38 +152,26 @@
           {%- else -%}
             {%- for task in all_tasks -%}
               {%- set ns = namespace(matched=false) -%}
-              {%- set tname_lower = (task.name | default('')) | lower -%}
-              {%- for req in req_rules -%}
-                {%- set req_lower = req | lower -%}
-                {%- if req_lower | length > 2 and req_lower in tname_lower -%}
-                  {%- set ns.matched = true -%}
+              {%- for tag in task.tags | default([]) -%}
+                {%- if tag is string and '_rule_' in tag -%}
+                  {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
+                  {%- for req in req_rules -%}
+                    {%- if req | length > 2 and (short_tag == req or short_tag.startswith(req ~ '_')) -%}
+                      {%- set ns.matched = true -%}
+                    {%- endif -%}
+                  {%- endfor -%}
                 {%- endif -%}
-                {%- for tag in task.tags | default([]) -%}
-                  {%- if tag is string and req_lower | length > 2 and req_lower in (tag | lower) -%}
-                    {%- set ns.matched = true -%}
-                  {%- endif -%}
-                {%- endfor -%}
               {%- endfor -%}
               {%- if ns.matched -%}
                 {%- set _ = out_tasks.append(task) -%}
               {%- endif -%}
             {%- endfor -%}
           {%- endif -%}
-          {{ out_tasks | to_nice_yaml(indent=2) }}
-      delegate_to: localhost
-      become: false
-
-    - name: Copy prepared task list to target work directory for audit trail
-      ansible.builtin.copy:
-        src: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        dest: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        mode: '0644'
+          {{ out_tasks | ansible.builtin.to_yaml(default_flow_style=False, width=4096) }}
 
     - name: Check prepared remediation task list size
       ansible.builtin.stat:
-        path: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-      delegate_to: localhost
-      become: false
+        path: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
       register: _prepared_tasks_stat
 
     - name: Fail if no remediation tasks were extracted
@@ -181,7 +179,13 @@
         msg: "Prepared remediation task list is empty (check requested rule IDs)"
       when: _prepared_tasks_stat.stat.size | default(0) < 20
 
-    - name: Execute remediation tasks natively over active AAP session
+    - name: Fetch prepared task list to controller for include_tasks
+      ansible.builtin.fetch:
+        src: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
+        dest: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
+        flat: true
+
+    - name: Execute remediation tasks
       block:
         - name: Include remediation tasks
           ansible.builtin.include_tasks:
@@ -202,13 +206,10 @@
               failed: false
           when: rhel_stig_with_rollback_remediation_result is not defined
 
-        - name: Clean up temporary controller remediation files
+        - name: Clean up temporary controller remediation file
           ansible.builtin.file:
-            path: "{{ item }}"
+            path: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
             state: absent
-          loop:
-            - "/tmp/remediation_full_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-            - "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
           delegate_to: localhost
           become: false
 
@@ -247,27 +248,15 @@
           MODE: {% if _is_selective_mode %}SELECTIVE{% else %}FULL{% endif %}
 
           {% if _is_selective_mode %}
-          SELECTED RULES ({{ _final_apply_rules | length }}):
-          {% for rule in _final_apply_rules %}
-            - {{ rule }}
-          {% endfor %}
+          SELECTED RULES ({{ _apply_rule_count }}): {{ _clean_apply_csv }}
           {% endif %}
 
-          {% if not _is_selective_mode and (_final_exclude_rules | length > 0) %}
-          EXCLUDED RULES ({{ _final_exclude_rules | length }}):
-          {% for rule in _final_exclude_rules %}
-            - {{ rule }}
-          {% endfor %}
+          {% if not _is_selective_mode and (_exclude_rule_count | int) > 0 %}
+          EXCLUDED RULES ({{ _exclude_rule_count }}): {{ _clean_exclude_csv }}
           {% endif %}
 
-          REMEDIATION TYPE: 100% Native Ansible (include_tasks)
           TASK FILE SIZE: {{ _prepared_tasks_stat.stat.size | default(0) }} bytes
           STATUS: {% if rhel_stig_with_rollback_remediation_result.failed | default(false) %}FAILED{% else %}COMPLETED{% endif %}
-
-          {% if rhel_stig_with_rollback_remediation_result.failed | default(false) %}
-          FAILED TASK: {{ rhel_stig_with_rollback_remediation_result.task | default('unknown') }}
-          ERROR: {{ rhel_stig_with_rollback_remediation_result.msg | default('Unknown error') }}
-          {% endif %}
         mode: '0644'
 
     - name: Check remediation status
