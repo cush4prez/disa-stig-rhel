@@ -4,40 +4,31 @@
 - name: Apply STIG hardening
   when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
   block:
-    - name: Capture raw rule inputs as strings
+    - name: Capture raw rule inputs as plain strings
       ansible.builtin.set_fact:
-        _raw_rules_str: >-
-          {{
-            (stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default([])))
-            | to_json
-          }}
-        _raw_exclude_str: >-
-          {{
-            (exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([]))))
-            | to_json
-          }}
-        _final_apply_rules: []
-        _final_exclude_rules: []
+        _raw_rules_str: "{{ stig_rules_input | default(rhel_stig_with_rollback_stig_rules_to_apply | default('')) | string }}"
+        _raw_exclude_str: "{{ exclude_rules | default(stig_rules_exclude_input | default(rhel_stig_with_rollback_stig_rules_to_exclude | default(''))) | string }}"
 
-    - name: Build normalized selected rules list directly in loop
+    - name: Compute clean rule counts for mode detection
       ansible.builtin.set_fact:
-        _final_apply_rules: "{{ _final_apply_rules + [item | regex_replace('[\\[\\]\\x27\\x22]', '') | trim] }}"
-      loop: "{{ _raw_rules_str.replace('\\n', ',').split(',') }}"
-      vars:
-        _clean_item: "{{ item | regex_replace('[\\[\\]\\x27\\x22]', '') | trim }}"
-      when:
-        - _clean_item | length > 2
-        - (_clean_item | lower) not in ['none', 'all', 'full', 'null']
-
-    - name: Build normalized excluded rules list directly in loop
-      ansible.builtin.set_fact:
-        _final_exclude_rules: "{{ _final_exclude_rules + [item | regex_replace('[\\[\\]\\x27\\x22]', '') | trim] }}"
-      loop: "{{ _raw_exclude_str.replace('\\n', ',').split(',') }}"
-      vars:
-        _clean_item: "{{ item | regex_replace('[\\[\\]\\x27\\x22]', '') | trim }}"
-      when:
-        - _clean_item | length > 2
-        - (_clean_item | lower) not in ['none', 'null']
+        _apply_rule_count: >-
+          {%- set items = [] -%}
+          {%- for raw in _raw_rules_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = raw | trim -%}
+            {%- if clean | length > 2 and (clean | lower) not in ['none', 'all', 'full', 'null'] -%}
+              {%- set _ = items.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ items | length }}
+        _exclude_rule_count: >-
+          {%- set items = [] -%}
+          {%- for raw in _raw_exclude_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = raw | trim -%}
+            {%- if clean | length > 2 and (clean | lower) not in ['none', 'null'] -%}
+              {%- set _ = items.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ items | length }}
 
     - name: Determine effective audit mode
       ansible.builtin.set_fact:
@@ -45,7 +36,7 @@
           {%- set explicit_mode = stig_audit_mode | default(rhel_stig_with_rollback_stig_audit_mode | default('')) | string | trim | lower -%}
           {%- if explicit_mode in ['selective', 'full'] -%}
             {{ explicit_mode }}
-          {%- elif _final_apply_rules | length > 0 -%}
+          {%- elif (_apply_rule_count | int) > 0 -%}
             selective
           {%- else -%}
             full
@@ -56,7 +47,7 @@
         _is_selective_mode: >-
           {{
             (_effective_audit_mode == 'selective') and
-            (_final_apply_rules | length > 0)
+            ((_apply_rule_count | int) > 0)
           }}
 
     - name: Display remediation mode
@@ -66,16 +57,11 @@
           - "{% if _is_selective_mode %}SELECTIVE STIG REMEDIATION{% else %}FULL STIG REMEDIATION{% endif %}"
           - "========================================================================="
           - >-
-            {{ 'Applying ' ~ (_final_apply_rules | length) ~ ' selected rules'
+            {{ 'Applying ' ~ _apply_rule_count ~ ' selected rules'
                 if _is_selective_mode else 'Applying all STIG rules from profile' }}
           - >-
-            {% if _is_selective_mode -%}
-            Selected rules:{% for rule in _final_apply_rules %}  - {{ rule }}{% endfor %}
-            {%- endif %}
-          - >-
-            {% if not _is_selective_mode and (_final_exclude_rules | length > 0) -%}
-            Excluded rules ({{ _final_exclude_rules | length }}):
-            {% for rule in _final_exclude_rules %}  - {{ rule }}{% endfor %}
+            {% if not _is_selective_mode and (_exclude_rule_count | int) > 0 -%}
+            Excluded rules ({{ _exclude_rule_count }}): {{ _raw_exclude_str }}
             {%- endif %}
           - "========================================================================="
 
@@ -115,8 +101,20 @@
           {%- set play_vars = play.vars | default({}) -%}
           {%- set tailoring_vars = rhel_stig_with_rollback_tailoring_vars | default({}) -%}
           {%- set all_tasks = play.tasks | default([]) -%}
-          {%- set req_rules = _final_apply_rules | map('regex_replace', '^.*_rule_', '') | map('lower') | list -%}
-          {%- set excl_rules = _final_exclude_rules | map('regex_replace', '^.*_rule_', '') | map('lower') | list -%}
+          {%- set req_rules = [] -%}
+          {%- for raw in _raw_rules_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
+            {%- if clean | length > 2 and clean not in ['none', 'all', 'full', 'null'] -%}
+              {%- set _ = req_rules.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- set excl_rules = [] -%}
+          {%- for raw in _raw_exclude_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
+            {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
+            {%- if clean | length > 2 and clean not in ['none', 'null'] -%}
+              {%- set _ = excl_rules.append(clean) -%}
+            {%- endif -%}
+          {%- endfor -%}
           {%- set out_tasks = [] -%}
           {%- if play_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Load OSCAP playbook variables', 'ansible.builtin.set_fact': play_vars}) -%}
@@ -135,7 +133,7 @@
                     {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
                     {%- for excl in excl_rules -%}
                       {%- set excl_prefix = excl ~ '_' -%}
-                      {%- if short_tag == excl or short_tag.startswith(excl_prefix) -%}
+                      {%- if excl | length > 2 and (short_tag == excl or short_tag.startswith(excl_prefix)) -%}
                         {%- set ns.excluded = true -%}
                       {%- endif -%}
                     {%- endfor -%}
@@ -154,7 +152,7 @@
                   {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
                   {%- for req in req_rules -%}
                     {%- set req_prefix = req ~ '_' -%}
-                    {%- if short_tag == req or short_tag.startswith(req_prefix) -%}
+                    {%- if req | length > 2 and (short_tag == req or short_tag.startswith(req_prefix)) -%}
                       {%- set ns.matched = true -%}
                     {%- endif -%}
                   {%- endfor -%}
@@ -166,7 +164,7 @@
             {%- endfor -%}
           {%- endif -%}
           {{ out_tasks | to_nice_yaml(indent=2) }}
-
+          
     - name: Check prepared remediation task list size
       ansible.builtin.stat:
         path: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
