@@ -39,7 +39,7 @@
 
         - name: Execute target RHEL DISA STIG role
           ansible.builtin.include_role:
-            name: "{{ target_role_name | trim }}"
+            name: "{{ playbook_dir }}/../roles/{{ target_role_name | trim }}"
             apply:
               become: "{{ false if _is_windows_target else true }}"
 

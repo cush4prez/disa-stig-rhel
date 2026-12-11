@@ -43,6 +43,9 @@
       - >-
         {% if _summary_remediations_applied and summary_post_score != 'N/A' and summary_baseline_score != 'N/A' %}
         Compliance Improvement : +{{ (summary_post_score | float - summary_baseline_score | float) | round(2) }}%{% endif %}
+      - >-
+        {% if _summary_remediations_applied and (_exclude_rule_count | default(0) | int) > 0 %}
+        Excluded Rules ({{ _exclude_rule_count }}): {{ _clean_exclude_csv }}{% endif %}
       - "-------------------------------------------------------------------------"
       - "Backup Archive         : {{ rhel_stig_with_rollback_backup_archive | default('Not created') }}"
       - >-
@@ -181,7 +184,6 @@
             {%- if _summary_remediations_applied and summary_post_score != 'N/A' %}
              | Post-Hardening: {{ summary_post_score }}%
             {%- endif -%}.
-            {%- set _summary_excl = _final_exclude_rules | default(rhel_stig_with_rollback_stig_rules_to_exclude | default([])) -%}
-            {%- if _summary_excl is iterable and _summary_excl is not string and (_summary_excl | length > 0) %}
-             Excluded rules ({{ _summary_excl | length }}): {{ _summary_excl | join(', ') }}.
+            {%- if (_exclude_rule_count | default(0) | int) > 0 %}
+             Excluded rules ({{ _exclude_rule_count }}): {{ _clean_exclude_csv }}.
             {%- endif -%}
