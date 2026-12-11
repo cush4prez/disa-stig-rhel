@@ -40,7 +40,8 @@
         - name: Execute target RHEL DISA STIG role
           ansible.builtin.include_role:
             name: "{{ target_role_name | trim }}"
-          become: "{{ false if _is_windows_target else true }}"
+            apply:
+              become: "{{ false if _is_windows_target else true }}"
 
       rescue:
         - name: Ensure fallback failure details exist for ServiceNow reporting

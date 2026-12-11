@@ -104,14 +104,14 @@
           {%- set req_rules = [] -%}
           {%- for raw in _raw_rules_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
             {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
-            {%- if clean | length > 2 and clean not in ['none', 'all', 'full', 'null'] -%}
+            {%- if clean | length > 4 and clean not in ['none', 'all', 'full', 'null'] -%}
               {%- set _ = req_rules.append(clean) -%}
             {%- endif -%}
           {%- endfor -%}
           {%- set excl_rules = [] -%}
           {%- for raw in _raw_exclude_str.replace('[', '').replace(']', '').replace('"', '').replace("'", '').replace('\n', ',').split(',') -%}
             {%- set clean = (raw | trim | regex_replace('^.*_rule_', '')) | lower -%}
-            {%- if clean | length > 2 and clean not in ['none', 'null'] -%}
+            {%- if clean | length > 4 and clean not in ['none', 'null'] -%}
               {%- set _ = excl_rules.append(clean) -%}
             {%- endif -%}
           {%- endfor -%}
@@ -131,12 +131,9 @@
                 {%- for tag in task.tags | default([]) -%}
                   {%- if tag is string and '_rule_' in tag -%}
                     {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
-                    {%- for excl in excl_rules -%}
-                      {%- set excl_prefix = excl ~ '_' -%}
-                      {%- if excl | length > 2 and (short_tag == excl or short_tag.startswith(excl_prefix)) -%}
-                        {%- set ns.excluded = true -%}
-                      {%- endif -%}
-                    {%- endfor -%}
+                    {%- if short_tag in excl_rules -%}
+                      {%- set ns.excluded = true -%}
+                    {%- endif -%}
                   {%- endif -%}
                 {%- endfor -%}
                 {%- if not ns.excluded -%}
@@ -150,12 +147,9 @@
               {%- for tag in task.tags | default([]) -%}
                 {%- if tag is string and '_rule_' in tag -%}
                   {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
-                  {%- for req in req_rules -%}
-                    {%- set req_prefix = req ~ '_' -%}
-                    {%- if req | length > 2 and (short_tag == req or short_tag.startswith(req_prefix)) -%}
-                      {%- set ns.matched = true -%}
-                    {%- endif -%}
-                  {%- endfor -%}
+                  {%- if short_tag in req_rules -%}
+                    {%- set ns.matched = true -%}
+                  {%- endif -%}
                 {%- endif -%}
               {%- endfor -%}
               {%- if ns.matched -%}
