@@ -1,5 +1,5 @@
 ---
-# Phase 4: Generate and apply STIG remediations (100% Native Ansible - Full, Selective, Exclusions & Tailoring)
+# Phase 4: Generate and apply STIG remediations (Target-side execution with Survey list normalization)
 
 - name: Apply STIG hardening
   when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
@@ -104,22 +104,14 @@
         not rhel_stig_with_rollback_full_playbook_stat.stat.exists or
         rhel_stig_with_rollback_full_playbook_stat.stat.size | default(0) < 100
 
-    - name: Fetch generated remediation playbook to controller
-      ansible.builtin.fetch:
-        src: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_full_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        dest: "/tmp/remediation_full_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        flat: true
-
-    - name: Read generated remediation playbook on controller
+    - name: Read generated remediation playbook on target host
       ansible.builtin.slurp:
-        src: "/tmp/remediation_full_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-      delegate_to: localhost
-      become: false
+        src: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_full_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
       register: _raw_oscap_playbook_b64
 
-    - name: Write executable remediation task list directly on controller (avoids double-templating)
+    - name: Build filtered remediation task list on target host
       ansible.builtin.copy:
-        dest: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
+        dest: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
         mode: '0644'
         content: >-
           {%- set play = (_raw_oscap_playbook_b64.content | b64decode | from_yaml)[0] -%}
@@ -143,9 +135,10 @@
                 {%- set ns = namespace(excluded=false) -%}
                 {%- for tag in task.tags | default([]) -%}
                   {%- if tag is string and '_rule_' in tag -%}
-                    {%- set short_tag = (tag | regex_replace('^.*_rule_', '')) | lower -%}
+                    {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
                     {%- for excl in excl_rules -%}
-                      {%- if excl | length > 2 and (short_tag == excl or short_tag.startswith(excl ~ '_')) -%}
+                      {%- set excl_prefix = excl ~ '_' -%}
+                      {%- if short_tag == excl or short_tag.startswith(excl_prefix) -%}
                         {%- set ns.excluded = true -%}
                       {%- endif -%}
                     {%- endfor -%}
@@ -161,9 +154,10 @@
               {%- set ns = namespace(matched=false) -%}
               {%- for tag in task.tags | default([]) -%}
                 {%- if tag is string and '_rule_' in tag -%}
-                  {%- set short_tag = (tag | regex_replace('^.*_rule_', '')) | lower -%}
+                  {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
                   {%- for req in req_rules -%}
-                    {%- if req | length > 2 and (short_tag == req or short_tag.startswith(req ~ '_')) -%}
+                    {%- set req_prefix = req ~ '_' -%}
+                    {%- if short_tag == req or short_tag.startswith(req_prefix) -%}
                       {%- set ns.matched = true -%}
                     {%- endif -%}
                   {%- endfor -%}
@@ -175,20 +169,10 @@
             {%- endfor -%}
           {%- endif -%}
           {{ out_tasks | to_nice_yaml(indent=2) }}
-      delegate_to: localhost
-      become: false
-
-    - name: Copy prepared task list to target work directory for audit trail
-      ansible.builtin.copy:
-        src: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        dest: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-        mode: '0644'
 
     - name: Check prepared remediation task list size
       ansible.builtin.stat:
-        path: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-      delegate_to: localhost
-      become: false
+        path: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
       register: _prepared_tasks_stat
 
     - name: Fail if no remediation tasks were extracted
@@ -196,7 +180,13 @@
         msg: "Prepared remediation task list is empty (check requested rule IDs)"
       when: _prepared_tasks_stat.stat.size | default(0) < 20
 
-    - name: Execute remediation tasks natively over active AAP session
+    - name: Fetch prepared task list to controller for include_tasks
+      ansible.builtin.fetch:
+        src: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
+        dest: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
+        flat: true
+
+    - name: Execute remediation tasks
       block:
         - name: Include remediation tasks
           ansible.builtin.include_tasks:
@@ -217,13 +207,10 @@
               failed: false
           when: rhel_stig_with_rollback_remediation_result is not defined
 
-        - name: Clean up temporary controller remediation files
+        - name: Clean up temporary controller remediation file
           ansible.builtin.file:
-            path: "{{ item }}"
+            path: "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
             state: absent
-          loop:
-            - "/tmp/remediation_full_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
-            - "/tmp/remediation_tasks_{{ inventory_hostname }}_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
           delegate_to: localhost
           become: false
 
@@ -275,7 +262,6 @@
           {% endfor %}
           {% endif %}
 
-          REMEDIATION TYPE: 100% Native Ansible (include_tasks)
           TASK FILE SIZE: {{ _prepared_tasks_stat.stat.size | default(0) }} bytes
           STATUS: {% if rhel_stig_with_rollback_remediation_result.failed | default(false) %}FAILED{% else %}COMPLETED{% endif %}
 
