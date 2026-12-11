@@ -5,11 +5,16 @@
   gather_facts: false
 
   vars:
+    target_role_name: rhel_stig_with_rollback
     _is_windows_target: "{{ (ansible_connection | default('ssh') | lower) in ['winrm', 'psrp'] }}"
     _target_port: "{{ ansible_port | default(5986 if _is_windows_target else 22) }}"
+    _snow_configured: >-
+      {{
+        ((sn_host | default(servicenow_host | default(ansible_snow_host | default('')))) | string | trim | length) > 0
+      }}
 
   tasks:
-    - name: Execute RHEL DISA STIG workload with ServiceNow failure reporting
+    - name: Execute RHEL DISA STIG workload with optional ServiceNow failure reporting
       block:
         - name: Ensure target_role_name is specified
           ansible.builtin.assert:
@@ -44,7 +49,7 @@
               become: "{{ false if _is_windows_target else true }}"
 
       rescue:
-        - name: Ensure fallback failure details exist for ServiceNow reporting
+        - name: Ensure fallback failure details exist for failure reporting
           ansible.builtin.set_fact:
             rhel_stig_with_rollback_failure_reason: >-
               {{ rhel_stig_with_rollback_failure_reason | default(ansible_failed_result.msg | default('STIG playbook execution failed')) }}
@@ -53,10 +58,11 @@
             rhel_stig_with_rollback_failure_log_location: >-
               {{ rhel_stig_with_rollback_failure_log_location | default('See AAP Job Output') }}
 
-        - name: Report RHEL STIG failure details to ServiceNow
+        - name: Report RHEL STIG failure details to ServiceNow (when SNOW is configured)
           ansible.builtin.include_role:
             name: ansible_snow
             tasks_from: snow_fail_ticket.yml
+          when: _snow_configured | bool
 
         - name: Re-fail play so AAP marks the job Failed
           ansible.builtin.fail:
