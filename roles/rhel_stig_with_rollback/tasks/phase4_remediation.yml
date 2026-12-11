@@ -2,7 +2,7 @@
 # Phase 4: Generate and apply STIG remediations (100% Native Ansible - Full, Selective, Exclusions & Tailoring)
 
 - name: Apply STIG hardening
-  when: rhel_stig_with_rollback_apply_remediations | default(false) | bool
+  when: (rhel_stig_with_rollback_apply_remediations | default(apply_remediations | default(true))) | bool
   block:
     - name: Capture raw rule inputs from Survey or Extra Vars
       ansible.builtin.set_fact:
@@ -11,17 +11,36 @@
         _final_apply_rules: []
         _final_exclude_rules: []
 
+    - name: Parse string rule inputs (CSV or JSON list string)
+      ansible.builtin.set_fact:
+        _parsed_rules_list: >-
+          {{
+            (_raw_rules_input | from_yaml)
+            if (_raw_rules_input is string and (_raw_rules_input | trim).startswith('['))
+            else (_raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else _raw_rules_input)
+          }}
+        _parsed_exclude_list: >-
+          {{
+            (_raw_exclude_input | from_yaml)
+            if (_raw_exclude_input is string and (_raw_exclude_input | trim).startswith('['))
+            else (_raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else _raw_exclude_input)
+          }}
+
     - name: Build normalized selected rules list
       ansible.builtin.set_fact:
-        _final_apply_rules: "{{ _final_apply_rules + [item | trim] }}"
-      loop: "{{ _raw_rules_input.replace('\n', ',').split(',') if _raw_rules_input is string else (_raw_rules_input | list) }}"
-      when: item | trim | length > 0
+        _final_apply_rules: "{{ _final_apply_rules + [item | string | trim] }}"
+      loop: "{{ _parsed_rules_list if (_parsed_rules_list is iterable and _parsed_rules_list is not string) else [] }}"
+      when:
+        - item | string | trim | length > 2
+        - (item | string | trim | lower) not in ['none', 'all', 'full', 'null', '[]']
 
     - name: Build normalized excluded rules list
       ansible.builtin.set_fact:
-        _final_exclude_rules: "{{ _final_exclude_rules + [item | trim] }}"
-      loop: "{{ _raw_exclude_input.replace('\n', ',').split(',') if _raw_exclude_input is string else (_raw_exclude_input | list) }}"
-      when: item | trim | length > 0
+        _final_exclude_rules: "{{ _final_exclude_rules + [item | string | trim] }}"
+      loop: "{{ _parsed_exclude_list if (_parsed_exclude_list is iterable and _parsed_exclude_list is not string) else [] }}"
+      when:
+        - item | string | trim | length > 2
+        - (item | string | trim | lower) not in ['none', 'null', '[]']
 
     - name: Determine effective audit mode
       ansible.builtin.set_fact:
