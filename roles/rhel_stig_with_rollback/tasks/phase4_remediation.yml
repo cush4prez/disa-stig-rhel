@@ -164,7 +164,7 @@
             {%- endfor -%}
           {%- endif -%}
           {{ out_tasks | to_nice_yaml(indent=2) }}
-          
+
     - name: Check prepared remediation task list size
       ansible.builtin.stat:
         path: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
@@ -244,17 +244,11 @@
           MODE: {% if _is_selective_mode %}SELECTIVE{% else %}FULL{% endif %}
 
           {% if _is_selective_mode %}
-          SELECTED RULES ({{ _final_apply_rules | length }}):
-          {% for rule in _final_apply_rules %}
-            - {{ rule }}
-          {% endfor %}
+          SELECTED RULES ({{ _apply_rule_count }}): {{ _raw_rules_str }}
           {% endif %}
 
-          {% if not _is_selective_mode and (_final_exclude_rules | length > 0) %}
-          EXCLUDED RULES ({{ _final_exclude_rules | length }}):
-          {% for rule in _final_exclude_rules %}
-            - {{ rule }}
-          {% endfor %}
+          {% if not _is_selective_mode and (_exclude_rule_count | int) > 0 %}
+          EXCLUDED RULES ({{ _exclude_rule_count }}): {{ _raw_exclude_str }}
           {% endif %}
 
           TASK FILE SIZE: {{ _prepared_tasks_stat.stat.size | default(0) }} bytes
