@@ -121,6 +121,7 @@
           {%- set all_tasks = play.tasks | default([]) -%}
           {%- set req_rules = _clean_apply_csv.split(', ') if (_apply_rule_count | int) > 0 else [] -%}
           {%- set excl_rules = _clean_exclude_csv.split(', ') if (_exclude_rule_count | int) > 0 else [] -%}
+          {%- set target_list = req_rules if _is_selective_mode else excl_rules -%}
           {%- set out_tasks = [] -%}
           {%- if play_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Load OSCAP playbook variables', 'ansible.builtin.set_fact': play_vars}) -%}
@@ -136,7 +137,7 @@
               {%- for tag in task.tags | default([]) -%}
                 {%- if tag is string and '_rule_' in tag -%}
                   {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
-                  {%- for target in (req_rules if _is_selective_mode else excl_rules) -%}
+                  {%- for target in target_list -%}
                     {%- if target | length > 2 and (short_tag == target or short_tag.startswith(target ~ '_')) -%}
                       {%- set outer_ns.hit = true -%}
                     {%- endif -%}
@@ -145,7 +146,7 @@
               {%- endfor -%}
               {%- if 'block' in task and task.block is iterable -%}
                 {%- if not _is_selective_mode and outer_ns.hit -%}
-                  {# Entire block tagged with excluded rule: drop it #}
+                  {# Entire block matches excluded rule: omit #}
                 {%- else -%}
                   {%- set kept_inner = [] -%}
                   {%- for sub in task.block -%}
@@ -153,7 +154,7 @@
                     {%- for tag in sub.tags | default([]) -%}
                       {%- if tag is string and '_rule_' in tag -%}
                         {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
-                        {%- for target in (req_rules if _is_selective_mode else excl_rules) -%}
+                        {%- for target in target_list -%}
                           {%- if target | length > 2 and (short_tag == target or short_tag.startswith(target ~ '_')) -%}
                             {%- set sub_ns.hit = true -%}
                           {%- endif -%}
