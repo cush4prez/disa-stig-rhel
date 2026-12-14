@@ -128,47 +128,55 @@
           {%- if tailoring_vars | length > 0 -%}
             {%- set _ = out_tasks.append({'name': 'Apply organization tailoring overrides', 'ansible.builtin.set_fact': tailoring_vars}) -%}
           {%- endif -%}
-          {%- if not _is_selective_mode -%}
-            {%- if excl_rules | length == 0 -%}
-              {%- set _ = out_tasks.extend(all_tasks) -%}
-            {%- else -%}
-              {%- for task in all_tasks -%}
-                {%- set ns = namespace(excluded=false) -%}
-                {%- for tag in task.tags | default([]) -%}
-                  {%- if tag is string and '_rule_' in tag -%}
-                    {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
-                    {%- for excl in excl_rules -%}
-                      {%- if excl | length > 2 and (short_tag == excl or short_tag.startswith(excl ~ '_')) -%}
-                        {%- set ns.excluded = true -%}
-                      {%- endif -%}
-                    {%- endfor -%}
-                  {%- endif -%}
-                {%- endfor -%}
-                {%- if not ns.excluded -%}
-                  {%- set _ = out_tasks.append(task) -%}
-                {%- endif -%}
-              {%- endfor -%}
-            {%- endif -%}
+          {%- if not _is_selective_mode and excl_rules | length == 0 -%}
+            {%- set _ = out_tasks.extend(all_tasks) -%}
           {%- else -%}
             {%- for task in all_tasks -%}
-              {%- set ns = namespace(matched=false) -%}
+              {%- set outer_ns = namespace(hit=false) -%}
               {%- for tag in task.tags | default([]) -%}
                 {%- if tag is string and '_rule_' in tag -%}
                   {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
-                  {%- for req in req_rules -%}
-                    {%- if req | length > 2 and (short_tag == req or short_tag.startswith(req ~ '_')) -%}
-                      {%- set ns.matched = true -%}
+                  {%- for target in (req_rules if _is_selective_mode else excl_rules) -%}
+                    {%- if target | length > 2 and (short_tag == target or short_tag.startswith(target ~ '_')) -%}
+                      {%- set outer_ns.hit = true -%}
                     {%- endif -%}
                   {%- endfor -%}
                 {%- endif -%}
               {%- endfor -%}
-              {%- if ns.matched -%}
-                {%- set _ = out_tasks.append(task) -%}
+              {%- if 'block' in task and task.block is iterable -%}
+                {%- if not _is_selective_mode and outer_ns.hit -%}
+                  {# Entire block tagged with excluded rule: drop it #}
+                {%- else -%}
+                  {%- set kept_inner = [] -%}
+                  {%- for sub in task.block -%}
+                    {%- set sub_ns = namespace(hit=outer_ns.hit) -%}
+                    {%- for tag in sub.tags | default([]) -%}
+                      {%- if tag is string and '_rule_' in tag -%}
+                        {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
+                        {%- for target in (req_rules if _is_selective_mode else excl_rules) -%}
+                          {%- if target | length > 2 and (short_tag == target or short_tag.startswith(target ~ '_')) -%}
+                            {%- set sub_ns.hit = true -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- if (_is_selective_mode and sub_ns.hit) or (not _is_selective_mode and not sub_ns.hit) -%}
+                      {%- set _ = kept_inner.append(sub) -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- if kept_inner | length > 0 -%}
+                    {%- set _ = out_tasks.append(task | combine({'block': kept_inner})) -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- else -%}
+                {%- if (_is_selective_mode and outer_ns.hit) or (not _is_selective_mode and not outer_ns.hit) -%}
+                  {%- set _ = out_tasks.append(task) -%}
+                {%- endif -%}
               {%- endif -%}
             {%- endfor -%}
           {%- endif -%}
           {{ out_tasks | ansible.builtin.to_yaml(default_flow_style=False, width=4096) }}
-
+          
     - name: Check prepared remediation task list size
       ansible.builtin.stat:
         path: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
