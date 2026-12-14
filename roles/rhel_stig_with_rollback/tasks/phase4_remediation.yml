@@ -135,8 +135,8 @@
             {%- for task in all_tasks -%}
               {%- set outer_ns = namespace(hit=false) -%}
               {%- for tag in task.tags | default([]) -%}
-                {%- if tag is string and '_rule_' in tag -%}
-                  {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
+                {%- if tag is string -%}
+                  {%- set short_tag = (tag.split('_rule_')[1] if '_rule_' in tag else tag) | trim | lower -%}
                   {%- for target in target_list -%}
                     {%- if target | length > 2 and (short_tag == target or short_tag.startswith(target ~ '_')) -%}
                       {%- set outer_ns.hit = true -%}
@@ -152,8 +152,8 @@
                   {%- for sub in task.block -%}
                     {%- set sub_ns = namespace(hit=outer_ns.hit) -%}
                     {%- for tag in sub.tags | default([]) -%}
-                      {%- if tag is string and '_rule_' in tag -%}
-                        {%- set short_tag = (tag.split('_rule_')[1]) | lower -%}
+                      {%- if tag is string -%}
+                        {%- set short_tag = (tag.split('_rule_')[1] if '_rule_' in tag else tag) | trim | lower -%}
                         {%- for target in target_list -%}
                           {%- if target | length > 2 and (short_tag == target or short_tag.startswith(target ~ '_')) -%}
                             {%- set sub_ns.hit = true -%}
@@ -177,7 +177,7 @@
             {%- endfor -%}
           {%- endif -%}
           {{ out_tasks | ansible.builtin.to_yaml(default_flow_style=False, width=4096) }}
-          
+
     - name: Check prepared remediation task list size
       ansible.builtin.stat:
         path: "{{ rhel_stig_with_rollback_stig_work_dir }}/remediation_{{ rhel_stig_with_rollback_backup_timestamp }}.yml"
